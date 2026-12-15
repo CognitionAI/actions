@@ -25919,7 +25919,7 @@ cmd_token() {
   try_exchange "$issuer/api/oidc/token" && return
   local direct_error="$LAST_ERROR"
   case "$direct_error" in
-    *"git proxy"*)
+    *"git proxy"*|"request to "*" failed:"*)
       # Dedicated gitproxy tenants must exchange through the tenant gitproxy.
       # Try the session-local proxy first, then the public git-manager host.
       # -4: macOS sends the AAAA lookup for .local to mDNS, which outlasts the connect timeout.
