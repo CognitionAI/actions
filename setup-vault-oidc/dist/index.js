@@ -25847,11 +25847,11 @@ main();
  * VMs), then the public git-manager host.
  */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.DEVIN_OIDC_CLI_PATH = void 0;
+exports.DEVIN_OIDC_SCRIPT = exports.DEVIN_OIDC_CLI_PATH = void 0;
 exports.installDevinOidcCli = installDevinOidcCli;
 const drs_1 = __nccwpck_require__(1581);
 exports.DEVIN_OIDC_CLI_PATH = "/usr/local/bin/devin-oidc";
-const DEVIN_OIDC_SCRIPT = `#!/usr/bin/env bash
+exports.DEVIN_OIDC_SCRIPT = `#!/usr/bin/env bash
 # devin-oidc: exchange the Devin session's general OIDC token for a
 # short-lived audience-scoped OIDC token (RFC 8693 token exchange).
 set -euo pipefail
@@ -25932,22 +25932,28 @@ gitproxy_exchange_url() {
 # git-manager host so the exchange stays on the tenant's own proxy.
 LOCAL_GITPROXY_EXCHANGE_URL="http://git-manager.local:7000/oidc/token"
 
-# try_exchange <url> [curl args...]: on success print the exchanged token and return 0.
-try_exchange() {
+# Attempts per endpoint for transient failures (curl errors such as a DNS
+# timeout, or HTTP 502/503/504), with 1s then 2s between attempts.
+EXCHANGE_ATTEMPTS=3
+
+exchange_once() {
   local url="$1" out http body
   shift
+  RETRYABLE=0
   out=$(curl -sS --connect-timeout 5 --max-time 30 "$@" -w '\\n%{http_code}' -X POST "$url" \\
     --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \\
     --data-urlencode "subject_token=$GENERAL_TOKEN" \\
     --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:jwt" \\
     --data-urlencode "audience=$AUDIENCE" \\
     --data-urlencode "subject_keys=$SUBJECT_KEYS" 2>&1) || {
+    RETRYABLE=1
     LAST_ERROR="request to $url failed: $out"
     return 1
   }
   http="\${out##*$'\\n'}"
   body="\${out%$'\\n'*}"
   if [ "$http" != "200" ]; then
+    case "$http" in 502|503|504) RETRYABLE=1 ;; esac
     LAST_ERROR="HTTP $http from $url: $body"
     return 1
   fi
@@ -25955,6 +25961,19 @@ try_exchange() {
   token=$(json_field "$body" access_token)
   [ -n "$token" ] || { LAST_ERROR="no access_token in response from $url"; return 1; }
   echo "$token"
+}
+
+# try_exchange <url> [curl args...]: on success print the exchanged token and return 0.
+try_exchange() {
+  local attempt=1 delay=1
+  while true; do
+    exchange_once "$@" && return 0
+    [ "$RETRYABLE" = 1 ] && [ "$attempt" -lt "$EXCHANGE_ATTEMPTS" ] || return 1
+    echo "devin-oidc: $LAST_ERROR; retrying in \${delay}s (attempt \$((attempt + 1))/$EXCHANGE_ATTEMPTS)" >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+  done
 }
 
 cmd_token() {
@@ -25989,7 +26008,7 @@ cmd_token() {
       # Dedicated gitproxy tenants must exchange through the tenant gitproxy.
       # Try the session-local proxy first, then the public git-manager host.
       # -4: macOS sends the AAAA lookup for .local to mDNS, which outlasts the connect timeout.
-      try_exchange "$LOCAL_GITPROXY_EXCHANGE_URL" -4 && return
+      EXCHANGE_ATTEMPTS=1 try_exchange "$LOCAL_GITPROXY_EXCHANGE_URL" -4 && return
       local local_error="$LAST_ERROR"
       try_exchange "$(gitproxy_exchange_url "$issuer")" && return
       die "token exchange failed. direct: $direct_error; local gitproxy: $local_error; gitproxy: $LAST_ERROR"
@@ -26006,7 +26025,7 @@ case "\${1:-}" in
 esac
 `;
 async function installDevinOidcCli() {
-    await (0, drs_1.writeFileWithSudo)(exports.DEVIN_OIDC_CLI_PATH, DEVIN_OIDC_SCRIPT);
+    await (0, drs_1.writeFileWithSudo)(exports.DEVIN_OIDC_CLI_PATH, exports.DEVIN_OIDC_SCRIPT);
     await (0, drs_1.run)(`sudo chmod 755 "${exports.DEVIN_OIDC_CLI_PATH}"`);
 }
 

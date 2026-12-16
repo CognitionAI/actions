@@ -1,6 +1,6 @@
 # `setup-devin-oidc`
 
-Installs the `devin-oidc` command-line tool, which exchanges a Devin session's general OIDC token for short-lived audience-scoped tokens using RFC 8693 token exchange.
+Installs the `devin-oidc` command-line tool, which exchanges a Devin session's general OIDC token for short-lived audience-scoped tokens using RFC 8693 token exchange. Transient exchange failures (network errors such as DNS timeouts, or HTTP 502/503/504) are retried up to 3 times per endpoint with a short backoff.
 
 ## Usage
 
